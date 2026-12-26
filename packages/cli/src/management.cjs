@@ -637,6 +637,10 @@ async function managementCommand(configPath, control, command, argument, values,
       return {forwarded:true};
     };
     if (target !== employee && !remoteGet) return forwardRemoteChat();
+    // Choose the signed owner transport before reading history on a controller.
+    // Never switch transports in response to a private chat authorization denial.
+    if (remoteGet && (await control('status')).remoteControlEnabled === false)
+      return forwardRemoteChat();
     if (command === 'chats-wait') return values.any
       ? require('./chat-attention-wait.cjs').waitForAnyChat(configPath,request,employee,Number(values.timeout ?? 300),callInstalledTool)
       : waitForChat(configPath,request,employee,argument,Number(values.timeout ?? 300));

@@ -268,7 +268,8 @@ export class SshTunnelService {
       throw Error('SSH requires a Windows or non-root macOS client.');
     // Hosting is optional for an enrolled client. Project tunnels still require Project Sync.
     const settings = container.resolve(SystemSettingsService);
-    const localDeviceId = (await settings.getSettings()).remoteAccessDeviceId;
+    const clientSettings = await settings.getSettings();
+    const localDeviceId = clientSettings.remoteAccessDeviceId;
     if (!localDeviceId) throw Error('SSH local registered device required');
     const assertClientAccess = async () => {
       const access = await settings.getSettings();
@@ -312,8 +313,11 @@ export class SshTunnelService {
     // first; after a restart or a slow peer it fell back to a fresh code challenge.
     const channel = privateAccountDeviceChannel(this.storage, endpoint, undefined,
       input.project_id ? async () => team : undefined);
+    // Controller-only installations sign outbound SSH with their registered key.
+    // The receiver still requires an approved owner session and Remote Control.
+    const ownerSsh = !projectOnly && clientSettings.enableAnywhereAccess === false;
     const deps = { ...channel,
-      nativeDeviceOnly: Boolean(input.project_id), endpoint, origin: getPublicApiBaseUrl(), consoleOrigin: getAppBaseUrl(),
+      nativeDeviceOnly: projectOnly || ownerSsh, ownerSsh, endpoint, origin: getPublicApiBaseUrl(), consoleOrigin: getAppBaseUrl(),
       identity: () => identity(true),
       assertDevice: input.project_id ? channel.assertDevice :
         async (deviceId: string) => this.assertRegisteredOwner(await identity(true), deviceId) };

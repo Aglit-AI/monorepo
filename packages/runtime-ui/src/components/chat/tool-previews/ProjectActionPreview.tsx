@@ -31,7 +31,7 @@ export function readProjectResult(value: unknown, depth = 0): Data | null {
   }
   const data = record(value);
   if (!data) return null;
-  if (['team_projects', 'project_name', 'project_id'].some(key => key in data) && 'success' in data) return data;
+  if (['team_projects', 'shared_projects', 'project_name', 'project_id'].some(key => key in data) && 'success' in data) return data;
   for (const nested of [data.structuredContent, data.result, record(data._meta)?.result, data.content, data.text, data.output]) {
     const found = readProjectResult(nested, depth + 1);
     if (found) return found;
@@ -79,8 +79,9 @@ export function ProjectActionPreview({ action, args, result, response, isError }
   // A response card can render before its result is recorded; treat it as the request until then.
   if (response && result == null && isError !== true) response = false;
   const data = response ? readProjectResult(result) : null;
-  const projects = projectsOf(data?.team_projects);
+  const projects = projectsOf(data?.shared_projects ?? data?.team_projects);
   rememberProjects(projects);
+  const sharedCatalog = Array.isArray(data?.shared_projects);
   const team = useTeamLabel(text(args.team_id));
   const failed = response && (isError === true || data?.success === false || !data);
   const errorText = failed ? readableToolSummary(result) || 'The project action did not return a result.' : '';
@@ -102,11 +103,12 @@ export function ProjectActionPreview({ action, args, result, response, isError }
     <div className="max-h-36 space-y-2 overflow-y-auto break-words">
       <p className="text-[11px] font-semibold">{headline}</p>
       <dl className="space-y-1">
-        <Row name="Team">{team}</Row>
+        <Row name="Team">{sharedCatalog ? 'Shared catalog' : team}</Row>
         {location ? <Row name={action === 'rebind_project' ? 'New source' : 'Folder'}><span className="font-mono">{location}</span></Row> : null}
         {response && !failed && data?.sync_enabled === false && action !== 'remove_project' ? <Row name="Sync">Off</Row> : null}
         {response && !failed && text(data?.recovery_path) ? <Row name="Recovery"><span className="font-mono">{text(data?.recovery_path)}</span></Row> : null}
       </dl>
+      {sharedCatalog ? <p className="tool-preview-secondary">Synced projects available for delegation. Mounts on the destination computer haven’t been checked.</p> : null}
       {failed ? <p className="tool-preview-text-danger">{errorText}</p> : null}
       {!response && action === 'remove_project' ? <p className="tool-preview-secondary">Removes the project from account sync. Local files stay on this computer.</p> : null}
       {!response && action === 'get_team_projects' && !openedOne ? <p className="tool-preview-secondary">Read the projects this computer syncs for the team.</p> : null}

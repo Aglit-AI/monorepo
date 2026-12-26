@@ -87,14 +87,34 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
   if (!isOwner && (typeof callerEmail !== 'string' ||
       !await checkTeamEmailAccess(storage, callerEmail.trim().toLowerCase()).catch(() => false)))
     throw Error('Current team access to this computer is required.');
-  if (!await container.resolve(EmployeeManagementService).getAgent(employeeId,{skipProviderHydration:true})) {
-    throw Error(action === 'get_team_projects'
-      ? 'Employee not found on this computer. Use a local employee ID or run get_team_projects on the employee’s authorized computer.'
-      : 'Employee unavailable');
-  }
   const deviceId = getLocalSessionDeviceId();
+  const employees = container.resolve(EmployeeManagementService);
+  let listingEmployee = employeeId;
+  let discovery: { teamId: string; peerDevice: string; peerFingerprint: string } | undefined;
+  if (!await employees.getAgent(employeeId,{skipProviderHydration:true})) {
+    // A chat may ask which synced projects it can delegate to another employee.
+    // Never open a project, read a remote path, or act as that employee here.
+    if (action !== 'get_team_projects' || args.project_id !== undefined ||
+        !isOwner || !context?.sessionId || !context.employeeId || context.employeeTaskDelegation)
+      throw Error('Use the employee installed on the authorized project computer.');
+    const installed = await employees.getInstalledEmployeeScope(deviceId);
+    if (!installed || installed.employeeId !== context.employeeId)
+      throw Error('Project discovery requires this computer’s original employee session.');
+    const { privateEmployeeRosterFor } = await import('../devices/private-employee-tools');
+    const roster = await privateEmployeeRosterFor(storage, context, employeeId);
+    const matches = roster.employees.filter(entry => !entry.local && entry.employeeId === employeeId);
+    const peer = matches[0];
+    if (matches.length !== 1 || !peer?.fingerprint)
+      throw Error('Could not verify the destination employee. Check the employee directory and retry.');
+    const team = await currentEnrollmentTeam(storage, deviceId, 'required');
+    if (!team || (teamId && team.teamId !== teamId) ||
+        !team.computers.some(entry => entry.deviceId === peer.deviceId))
+      throw Error('Choose an employee on this computer’s enrolled team.');
+    discovery = { teamId: team.teamId, peerDevice: peer.deviceId, peerFingerprint: peer.fingerprint };
+    listingEmployee = installed.employeeId;
+  }
   const teamOnly = args.team_only || !isOwner;
-  let listingTeamId = teamId || undefined;
+  let listingTeamId = discovery?.teamId || teamId || undefined;
   if (!isOwner && action === 'get_team_projects' && args.project_id === undefined) {
     const team = await currentEnrollmentTeam(storage, deviceId, 'required');
     if (!team || (teamId && team.teamId !== teamId)) throw Error('Select a computer enrolled in this team.');
@@ -256,10 +276,10 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
   let syncError: string | undefined;
   {
     const sync = folderSync(storage);
-    const scope = await sync.scope(employeeId,deviceId);
+    const scope = await sync.scope(listingEmployee,deviceId);
     const settings = await sync.list(scope, listingTeamId);
     const listings = teamOnly ? [settings] : [
-      ...(teamId ? [await sync.list(scope)] : []),
+      ...(listingTeamId ? [await sync.list(scope)] : []),
       ...(teamId === personalTeam ? [] : [await sync.list(scope, personalTeam)]),
       settings];
     const listed = listings.flatMap(list => list.folders);
@@ -502,6 +522,27 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
     return { action, success: true, projects: [], project_wiki };
   }
   if (action === 'get_team_projects') {
+    if (discovery) {
+      // Intersect the existing picker (including hidden-folder filtering) with
+      // the current same-owner team registry. This is not evidence of a mount.
+      const {teamId: sharedTeam, peerDevice, peerFingerprint} = discovery;
+      const registry = await folderSync(storage).account.snapshot(true);
+      const shared = registry.teams.some(team => team.team_id === sharedTeam &&
+        team.device_ids.includes(deviceId) && team.device_ids.includes(peerDevice));
+      if (!shared || !registry.devices.some(peer => peer.device_id === peerDevice &&
+          peer.owned && peer.identity_fingerprint === peerFingerprint))
+        throw Error('The destination computer is not in this account and team.');
+      const visible = new Set(registry.groups.filter(group => !group.deleted && group.enabled &&
+        (group.team_id === sharedTeam || (!args.team_only && !teamId &&
+          (!group.team_id || group.team_id === personalTeam) &&
+          registry.devices.some(source => source.owned && source.device_id === group.source.device_id))))
+        .map(group => group.id));
+      const projects = teamProjects.filter(project => project.enabled && visible.has(project.id))
+        .map(({id, name, enabled}) => ({id, name, enabled}));
+      await assertOwner();
+      return {action, success:true, projects:[], shared_projects:projects, sync_unavailable:syncUnavailable,
+        mount_verified:false};
+    }
     // Only local checkouts are read here. A mounted project returns its page when it is opened.
     const localPaths = new Set(folders.filter(folder => folder.role === 'share').map(folder => folder.local_path));
     const listedProjects = await Promise.all(teamProjects.map(async project => {
