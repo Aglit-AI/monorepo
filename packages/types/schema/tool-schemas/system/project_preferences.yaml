@@ -114,6 +114,18 @@ $defs:
       selected: {type: [string, 'null']}
       selection_unavailable: {type: boolean}
       projects: {type: array, items: {type: string}}
+      shared_projects:
+        type: array
+        description: Shared catalog for an enrolled teammate on another computer. Names and IDs only. Open the selected project on its destination computer to check its mount.
+        items:
+          type: object
+          additionalProperties: false
+          required: [id, name, enabled]
+          properties:
+            id: {type: string}
+            name: {type: string}
+            enabled: {type: boolean}
+      mount_verified: {type: boolean, description: 'False for discovery. No destination mount has been opened or verified.'}
       team_projects:
         type: array
         items:
