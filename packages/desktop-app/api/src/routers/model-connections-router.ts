@@ -7,7 +7,7 @@ import type { RemoteAccessRequest } from '../middleware/remote-api-access-securi
 import { getAuthenticatedRemoteChannel } from '../middleware/remote-channel-principal';
 import { checkTeamEmailAccess } from '../services/auth/team-email-access';
 import { currentModelOwner, userModelConnections } from '../services/provider/user-model-connections';
-import { teamPoolCatalog, teamPoolHost } from '../services/provider/team-model-account-pool';
+import { teamPoolCatalog, teamPoolHost, transientPoolFailure } from '../services/provider/team-model-account-pool';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 
 const ajv = new Ajv({ strict: false, allErrors: false });
@@ -78,6 +78,10 @@ export function createModelConnectionsRouter(deps: { service(email: string): Pro
       console.warn('[ModelConnections] Request failed', error instanceof Error ? error.message : 'Unknown error');
       if (res.headersSent) { res.destroy(); return; }
       if (error?.code === 'MODEL_AUTHENTICATION_REQUIRED') return res.status(428).json({ error: 'model_authentication_required', challenge_id: error.challengeId, console_url: error.consoleUrl });
+      // A 403 tells the peer to defer renewals for five minutes. Keep real
+      // denials intact, but let transient sync failures use the short retry.
+      if (operation === 'syncProviderAccountFolder' && transientPoolFailure(error))
+        return res.status(503).json({ error: 'Model connection unavailable' });
       const status = error?.code === 'MODEL_CONNECTION_CONFLICT' || /^Model connections changed/.test(error?.message ?? '') || error?.code === 'MODEL_CONNECTION_CHOICE' ? 409 : error?.code === 'MODEL_CONNECTION_UNAVAILABLE' ? 503 : 403;
       res.status(status).json({ error: status === 409 ? 'Model connection selection or revision changed' : status === 503 ? 'Model connection unavailable' : 'Model operation denied' });
     }); };
