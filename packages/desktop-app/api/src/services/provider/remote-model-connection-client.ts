@@ -121,6 +121,8 @@ export async function requestPrivateDevice(deps: {
   isOwnedPeer?(): Promise<boolean>;
   /** Bind this channel to the enrolled computer's signing key. */
   nativeDeviceOnly?: boolean;
+  /** Owner shells use the device signer too, but must never claim a project-only grant. */
+  ownerSsh?: boolean;
 }, operation: 'syncProviderAccountFolder' | 'proxyModelResponses' | 'openSshTunnel' | 'closeSshTunnel' | 'exchangeFolderSync' | 'listAgents' | 'executeAgentTool' | 'codexMemoryBackend' | 'publishCodexMemorySnapshot' | 'exchangeTaskReassignment' | 'listFolderSyncCatalog' | 'nativeRuntimeRequest', body: unknown, signal?: AbortSignal, authentication?: { challenge_id?: string; code?: string }, options?: { foreground?: boolean; employeeSource?: boolean }): Promise<Response> {
   const nativeOperation = operation === 'nativeRuntimeRequest'
     ? prepareNativeRuntimeOperation(deps.nativeRuntimeOperation, deps.endpoint.device_id) : undefined;
@@ -435,7 +437,7 @@ export async function requestPrivateDevice(deps: {
   completePhase('reauthorize'); waitingPhase = 'send';
   await deps.assertDevice(deps.endpoint.device_id);
   const target = url(route);
-  if (deps.nativeDeviceOnly && (operation === 'openSshTunnel' || operation === 'closeSshTunnel'))
+  if (deps.nativeDeviceOnly && !deps.ownerSsh && (operation === 'openSshTunnel' || operation === 'closeSshTunnel'))
     target.searchParams.set('projectOnly', '1');
   if (nativeOperation) for (const [key, value] of nativeOperation.query) {
     if (key !== 'deviceId') target.searchParams.append(key, value);
@@ -538,7 +540,7 @@ export async function preparePrivateSshWebSocket(deps: Parameters<typeof request
   if (!client?.auth || currentScope !== JSON.stringify([owner.ownerId, owner.email, owner.sessionId ?? '', identity.fingerprint])) throw Error('Verify and prepare the SSH endpoint first');
   const url = new URL('/remote-access/api' + buildRuntimeApiPath('streamSshTunnel', {}), origin);
   url.searchParams.set('deviceId', deps.endpoint.device_id); url.searchParams.set('tunnel_id', tunnelId);
-  if (deps.nativeDeviceOnly) url.searchParams.set('projectOnly', '1');
+  if (deps.nativeDeviceOnly && !deps.ownerSsh) url.searchParams.set('projectOnly', '1');
   const nonce = randomUUID(), timestamp = String(Date.now());
   const data = await remoteRequestProofData({}, nonce, { version: '2', timestamp, method: 'GET', path: url.pathname + url.search, sessionToken: client.auth.sessionToken });
   url.searchParams.set('_v', '2'); url.searchParams.set('_ts', timestamp); url.searchParams.set('_nonce', nonce);

@@ -51,6 +51,12 @@ export async function permitsSignedPeerRequest(
   const employeeRoute = agentList || Boolean(agentToolEmployee) || reassignment;
   const stream = url.pathname === '/remote-access/api/ssh/stream';
   const projectTunnel = isProjectTunnelRequest(url);
+  // A controller can initiate a private owner shell without hosting one.
+  // Never treat this as a shared project tunnel or a hosted-relay operation.
+  const ownerTunnel = !query.has('projectOnly') && (stream ||
+    url.pathname === '/remote-access/api/ssh/open' || url.pathname === '/remote-access/api/ssh/close');
+  if (ownerTunnel && !stream && (request.headers.get('x-aglit-encrypted') !== '1' ||
+      request.headers.get('content-type') !== 'application/json')) return deny('owner_ssh_shape');
 
   try {
     // A relay-only source needs the signed enrollment handshake and catalog before a mount.
@@ -68,12 +74,13 @@ export async function permitsSignedPeerRequest(
     if (!source) return deny('source_not_enrolled');
     if (!target) return deny('target_not_enrolled');
     if (source.ownerUserId !== ownerId) return deny('source_other_account');
+    if (ownerTunnel && target.ownerUserId !== ownerId) return deny('target_other_account');
     // Keep cross-account access opt-in even if more same-owner routes are added.
     // The signature below covers the original path and query, including projectOnly.
     const teammate = target.ownerUserId !== ownerId &&
       (bootstrap || providerSync || employeeRoute || catalog || projectTunnel);
     if (target.ownerUserId !== ownerId && !teammate) return deny('target_other_account');
-    if ((!bootstrap && !catalog && !providerSync && !projectTunnel && !employeeRoute) ||
+    if ((!bootstrap && !catalog && !providerSync && !projectTunnel && !ownerTunnel && !employeeRoute) ||
         request.method !== (stream || agentList ? 'GET' : 'POST') ||
         stream !== (request.headers.get('upgrade')?.toLowerCase() === 'websocket') ||
         query.get('deviceId') !== targetId ||
@@ -114,9 +121,9 @@ export async function permitsSignedPeerRequest(
             input.encryptionKeyAlgorithm !== 'ECDH-P256' || typeof input.signingPublicKey !== 'string' ||
             createHash('sha256').update(Buffer.from(input.signingPublicKey, 'base64')).digest('hex') !== source.publicKeyFingerprint)
           return deny('bootstrap_body');
-      } else if (providerSync) {
+      } else if (providerSync || ownerTunnel) {
         if (!isRemoteSessionEncryptedPayload(input) || Object.keys(input).length !== 4 ||
-            !input.nonce || !input.ciphertext) return deny('provider_sync_body');
+            !input.nonce || !input.ciphertext) return deny(ownerTunnel ? 'owner_ssh_body' : 'provider_sync_body');
       } else if (input._aglitEncrypted !== true) return deny('body_not_encrypted');
       body = input;
     }
