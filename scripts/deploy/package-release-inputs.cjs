@@ -294,6 +294,7 @@ const WINDOWS_INSPECTION_INPUTS=Object.freeze([
  'packages/desktop-app/api/src/services/devices/task-reassignment-project.ts',
  'packages/desktop-app/api/src/services/provider/model-connection-broker.ts',
  'packages/desktop-app/api/src/services/provider/provider-sync-demand.ts',
+ 'packages/desktop-app/api/src/services/provider/team-model-account-pool.ts',
  'packages/desktop-app/api/src/services/provider/user-model-connections.ts',
  'packages/desktop-app/api/src/services/remote/account-notification-revisions.ts',
  'packages/desktop-app/api/src/services/remote/personal-device-enrollment.ts',

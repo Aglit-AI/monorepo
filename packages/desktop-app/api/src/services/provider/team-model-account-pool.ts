@@ -204,6 +204,10 @@ async function projectedTeamPool(storage: FileStorageManager, owner: Owner, devi
 const LOCAL_POOL_FRESH_MS = 5_000;
 const LOCAL_POOL_OUTAGE_GRACE_MS = 60_000;
 const TEAM_LEASE_REFRESH_MS = 120_000;
+// A cold private channel can spend 15s on bootstrap before the host checks
+// its roster (10s). Bound the background exchange separately from the
+// foreground wait in demandProviderSync. This never extends a grant.
+const TEAM_SYNC_TIMEOUT_MS = 30_000;
 const SCOPED_POOL_RETRY_DELAYS_MS = [1_000, LOCAL_POOL_FRESH_MS];
 const routeIncidents = new Map<string, true>();
 const renewalWarnings = new Map<string, number>();
@@ -217,7 +221,7 @@ const confirmedPools = new WeakMap<FileStorageManager, {
   leaseRefresh?: Map<string, { at: number; revision: number }>;
 }>();
 
-function transientPoolFailure(error: unknown): boolean {
+export function transientPoolFailure(error: unknown): boolean {
   const status = (error as { status?: number } | null)?.status;
   return status !== undefined ? status >= 500 && status <= 599
     : error instanceof Error && (error.name === 'TimeoutError' ||
@@ -471,7 +475,7 @@ async function resolveTeamPoolConnection(deps: TeamPoolConnectionDependencies, n
         const reused = peers.get(target)?.identity_fingerprint === endpoint.identity_fingerprint &&
           last?.revision === snapshot.revision && Date.now() - last.at < TEAM_LEASE_REFRESH_MS;
         const projections = reused ? undefined : syncProviderGrants(storage, owner, endpoint, assertOwner, body =>
-          requestPrivateDevice(peer, 'syncProviderAccountFolder', body, AbortSignal.timeout(8000)), teamId)
+          requestPrivateDevice(peer, 'syncProviderAccountFolder', body, AbortSignal.timeout(TEAM_SYNC_TIMEOUT_MS)), teamId)
           .then(catalog => {
             if (!pooledDevices.has(target)) peers.delete(target);
             // An answered sync is fresh for this pool revision even when the peer
@@ -489,7 +493,7 @@ async function resolveTeamPoolConnection(deps: TeamPoolConnectionDependencies, n
         if (pooledDevices.has(target)) {
           peers.set(target, endpoint);
           const results = await Promise.allSettled([projections, (async () => {
-            const reply = await requestRemoteModel(peer, 'catalog', { team_id: teamId }, AbortSignal.timeout(8000));
+            const reply = await requestRemoteModel(peer, 'catalog', { team_id: teamId }, AbortSignal.timeout(TEAM_SYNC_TIMEOUT_MS));
             if (!reply.ok) { await reply.body?.cancel(); return; }
             const catalog = await readModelCatalog(reply);
             await assertOwner();
